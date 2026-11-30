@@ -2,6 +2,8 @@
 
 原生 HTML、CSS 和 JavaScript 实现的共享词汇池刷题站。Cloudflare Workers 提供 API 和受保护的管理页面，Workers Static Assets 提供前台文件，D1 保存发布内容、账户和学习记录。游客可直接进入首页。默认题库含 122 道原题，五章各有独立选项池。
 
+正式站使用已有域名下的拾题子域名。[打开拾题](https://shiti.apexdaishi.xyz/)
+
 ## 本地启动
 
 安装 Node.js 24 LTS 和 npm。在项目目录执行以下命令。
@@ -50,7 +52,7 @@ npx cf d1 migrations apply "$SHITI_D1_ID" --dir migrations
 npm run deploy
 ```
 
-`npm run deploy` 使用 production 模式，将 `DB` 绑定到上面的 UUID，将 `public/` 作为静态资源上传。管理源码、教材源文件、数据库、密钥文件均在静态目录之外。控制台应能看到 Worker 的 D1 绑定名 `DB`。若使用 CI，设置同名环境变量和权限受限的 Cloudflare API token。域名可以先使用部署输出中的 workers.dev 地址。
+`npm run deploy` 使用 production 模式，将 `DB` 绑定到上面的 UUID，将 `public/` 作为静态资源上传。管理源码、教材源文件、数据库、密钥文件均在静态目录之外。控制台应能看到 Worker 的 D1 绑定名 `DB`。若使用 CI，设置同名环境变量和权限受限的 Cloudflare API token。生产配置同时绑定 `shiti.apexdaishi.xyz`。更新部署时使用已有的 `shiti-db` 数据库 ID。
 
 4. 在 HTTPS 站点确认首页显示五章和 122 题，再完成上节的管理员初始化。用普通浏览器窗口做题并刷新，用另一窗口登录同一学习账号检查同步。上传模板为草稿，发布后查看前台，再发布一次 Worker 并复查数据。这是生产环境的验收步骤。
 
