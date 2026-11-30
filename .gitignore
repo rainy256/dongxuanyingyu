@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.cloudflare/
+.build/
+.dev.vars*
+.env*
+src/generated/
+*.sqlite*
+test-results/
+
+shiti-backup*.sql
