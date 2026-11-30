@@ -1,0 +1,13 @@
+CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE COLLATE NOCASE,password TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('student','admin')),created_at INTEGER NOT NULL DEFAULT(unixepoch()));
+CREATE UNIQUE INDEX first_admin ON users(role) WHERE role='admin';
+CREATE TABLE sessions(token TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,expires INTEGER NOT NULL,created_at INTEGER NOT NULL DEFAULT(unixepoch()));
+CREATE INDEX sessions_expiry ON sessions(expires);
+CREATE TABLE attempts(key TEXT PRIMARY KEY,expires INTEGER NOT NULL,count INTEGER NOT NULL);
+CREATE INDEX attempts_expiry ON attempts(expires);
+CREATE TABLE question_banks(id TEXT PRIMARY KEY,draft INTEGER NOT NULL DEFAULT 0,published INTEGER,created_at INTEGER NOT NULL DEFAULT(unixepoch()),updated_at INTEGER NOT NULL DEFAULT(unixepoch()));
+CREATE TABLE editions(bank TEXT NOT NULL REFERENCES question_banks ON DELETE CASCADE,rev INTEGER NOT NULL,name TEXT NOT NULL,created_at INTEGER NOT NULL DEFAULT(unixepoch()),PRIMARY KEY(bank,rev));
+CREATE TRIGGER check_revision BEFORE INSERT ON editions WHEN NEW.rev != (SELECT draft+1 FROM question_banks WHERE id=NEW.bank) BEGIN SELECT RAISE(ABORT,'revision conflict'); END;
+CREATE TABLE chapters(bank TEXT NOT NULL,rev INTEGER NOT NULL,id TEXT NOT NULL,name TEXT NOT NULL,pos INTEGER NOT NULL,options TEXT NOT NULL CHECK(json_valid(options)),PRIMARY KEY(bank,rev,id),FOREIGN KEY(bank,rev) REFERENCES editions ON DELETE CASCADE);
+CREATE TABLE questions(bank TEXT NOT NULL,rev INTEGER NOT NULL,chapter TEXT NOT NULL,id TEXT NOT NULL,pos INTEGER NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(bank,rev,id),FOREIGN KEY(bank,rev,chapter) REFERENCES chapters ON DELETE CASCADE);
+CREATE INDEX chapter_order ON questions(bank,rev,chapter,pos);
+CREATE TABLE learning(user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,key TEXT NOT NULL,value TEXT NOT NULL CHECK(json_valid(value)),stamp TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT(unixepoch()),PRIMARY KEY(user_id,key));

@@ -1,0 +1,26 @@
+{
+  "name": "物质状态",
+  "chapters": [
+    {
+      "id": "states",
+      "name": "基础概念",
+      "options": [
+        "solid",
+        "liquid",
+        "gas"
+      ],
+      "questions": [
+        {
+          "type": "pool-fill",
+          "id": "water",
+          "number": "1",
+          "section": "A",
+          "sentence": "At room temperature, water is a ___.",
+          "answer": "liquid",
+          "translation": "在室温下，水是液体。",
+          "explanation": ""
+        }
+      ]
+    }
+  ]
+}

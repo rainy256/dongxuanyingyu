@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>拾题 · Quiz Studio</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">跳至题目</a>
+    <header>
+      <button class="brand" data-view="practice" aria-label="拾题首页">
+        拾题
+      </button>
+      <nav aria-label="主导航">
+        <button data-view="practice">题库</button
+        ><button data-view="wrong">错题本</button
+        ><button data-view="fav">收藏</button>
+      </nav>
+      <button class="plain" id="login">
+        <span id="userIcon"></span><span id="loginText">登录</span>
+      </button>
+    </header>
+    <div class="layout">
+      <aside class="sidebar">
+        <h2 id="bankName">题库</h2>
+        <select id="bankSelect" aria-label="切换题库" hidden></select>
+        <div class="unit-list" id="units"></div>
+      </aside>
+      <main class="main" id="main" tabindex="-1">正在读取题库…</main>
+      <aside id="rightbar" class="rightbar" aria-label="答题进度"></aside>
+    </div>
+    <dialog id="mapDialog" aria-labelledby="mapTitle">
+      <h2 id="mapTitle">答题卡</h2>
+      <div id="mobileMap"></div>
+      <form method="dialog"><button>关闭</button></form>
+    </dialog>
+    <dialog id="account" aria-labelledby="accountTitle">
+      <h2 id="accountTitle">登录拾题</h2>
+      <form id="authForm">
+        <label
+          >账号<input
+            name="username"
+            autocomplete="username"
+            required
+            maxlength="48" /></label
+        ><label
+          >密码<input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            maxlength="128" /></label
+        ><label class="check"
+          ><input type="checkbox" id="mergeGuest" />
+          将此设备的游客记录合并到我的账户</label
+        >
+        <div class="actions">
+          <button type="button" id="switchAuth">注册学习账号</button
+          ><button class="primary" id="authSubmit">登录</button>
+        </div>
+      </form>
+      <section id="signedIn" hidden>
+        <p id="syncStatus"></p>
+        <div class="actions">
+          <button id="syncNow">同步记录</button
+          ><button id="logout">退出</button>
+        </div>
+        <a id="manage" href="/admin" hidden>进入管理后台</a>
+      </section>
+      <p id="authError" role="alert"></p>
+      <form method="dialog"><button class="plain">关闭</button></form>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "name": "shiti-quiz-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare:admin": "node scripts/build.mjs",
+    "dev": "npm run prepare:admin && cf dev",
+    "build": "npm run prepare:admin && cf build",
+    "db:local": "cf d1 migrations apply 00000000-0000-4000-8000-000000000001 --local --dir migrations",
+    "deploy": "npm run prepare:admin && cf deploy --mode production",
+    "seed:generate": "node scripts/seed.mjs",
+    "test": "node --test --test-isolation=none tests/*.test.mjs",
+    "test:browser": "npm run prepare:admin && node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "cf": "1.0.0-rc.6",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "prettier": "3.10.1",
+    "wrangler": "4.169.1"
+  },
+  "dependencies": {
+    "acorn": "8.19.0",
+    "csv-parse": "7.0.3",
+    "read-excel-file": "9.3.20"
+  }
+}

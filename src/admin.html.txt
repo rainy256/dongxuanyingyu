@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1,viewport-fit=cover"
+  /><title>题库管理 · 拾题</title
+  ><link rel="stylesheet" href="/style.css" />
+  <script type="module" src="/admin/app.js"></script>
+  <header>
+    <a class="brand" href="/">拾题</a><strong>管理后台</strong
+    ><a class="end" href="/">刷题前台</a><button id="logout">退出</button>
+  </header>
+  <main class="admin">
+    <div class="toolbar">
+      <h1>题库管理</h1>
+      <button data-cmd="new">创建题库</button
+      ><button data-cmd="import" class="primary">导入题目</button>
+    </div>
+    <div id="content"></div>
+  </main>
+  <dialog id="editor" aria-labelledby="formTitle">
+    <form id="editForm">
+      <h2 id="formTitle"></h2>
+      <div id="fields"></div>
+      <p id="formError" role="alert"></p>
+      <div class="actions">
+        <button type="button" data-cmd="close">取消</button
+        ><button class="primary">保存草稿</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="importer" aria-labelledby="importTitle">
+    <h2 id="importTitle">批量导入</h2>
+    <p>
+      支持原版 HTML、JSON、CSV 和 XLSX。表格读取首个工作表，列名与模板一致。
+    </p>
+    <div class="links">
+      <a href="/templates/bank.json" download>JSON 模板</a
+      ><a href="/templates/bank.csv" download>CSV 模板</a
+      ><a href="/templates/bank.xlsx" download>Excel 模板</a>
+    </div>
+    <label
+      >导入位置<select id="target">
+        <option value="new">创建为新题库</option>
+        <option value="append">追加到当前草稿</option>
+      </select></label
+    ><label
+      >选择文件<input
+        type="file"
+        id="file"
+        accept=".html,.htm,.json,.csv,.xlsx"
+    /></label>
+    <div id="preview" role="status"></div>
+    <div class="actions">
+      <button data-cmd="close">关闭</button
+      ><button
+        data-cmd="confirmImport"
+        class="primary"
+        disabled
+        id="confirmImport"
+      >
+        确认导入草稿
+      </button>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</html>
