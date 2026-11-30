@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
     worker: {
       name: "shiti-quiz-studio",
       entrypoint: "src/worker.js",
+      ...(production ? { domains: ["shiti.apexdaishi.xyz"] } : {}),
       compatibilityDate: "2026-11-27",
       assets: { runWorkerFirst: ["/admin", "/admin/*", "/api/*"] },
       env: {
