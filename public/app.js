@@ -1,9 +1,9 @@
 import { freezePaper, openPaper, submitPaper } from "./exam.js";
 import { migrateLegacy } from "./legacy.js";
-import { $, esc, api, notify } from "./common.js";
+import { $, esc, api, notify, uid } from "./common.js";
 import { icon } from "./icons.js";
-import { Records } from "./storage.js";
-import { newRound, stats } from "./practice.js";
+import { Records, mergeGuest } from "./storage.js";
+import { newRound, stats, optionOrder } from "./practice.js";
 let user,
   records,
   banks = [],
@@ -29,17 +29,38 @@ const isExam = () => nav.view === "practice" && nav.mode === "exam";
 const activeQuestions = () => (paper ? examQuestions : questions);
 const owner = (id) => paper || owners.get(id);
 const rawPick = (id) => records.get("pick:" + round.id + ":" + id);
-const pick = (id) =>
-  result ? paper?.options[result.choices[resultIndex.get(id)]] : rawPick(id);
+function pick(id) {
+  if (result) return paper?.options[result.choices[resultIndex.get(id)]];
+  const raw = rawPick(id),
+    q = activeQuestions().get(id);
+  return !isExam() &&
+    q?.previousAnswer?.value === raw &&
+    raw != null &&
+    (records.get("origin:" + round.id + ":" + id) ?? 1) <=
+      q.previousAnswer.throughRevision
+    ? q.answer
+    : raw;
+}
 function useResult(saved) {
   result = saved;
   if (!saved) return;
   round.submitted = true;
   round.order = saved.order;
+  if (saved.optionSeed !== undefined) round.optionSeed = saved.optionSeed;
   resultIndex = new Map(saved.order.map((id, i) => [id, i]));
 }
-const setRound = () => records.set(runKey(), round);
-const saveNav = () => records.set("nav:current", nav);
+function setRound() {
+  const old = records.get(runKey());
+  if (old && old.id !== round.id)
+    records.set("history:" + old.id, { scope: runKey(), round: old });
+  records.set(runKey(), round);
+  if (!records.get("history:" + round.id) || round.submitted)
+    records.set("history:" + round.id, { scope: runKey(), round });
+}
+const saveNav = () => {
+  if (JSON.stringify(nav) !== JSON.stringify(records.get("nav:current")))
+    records.set("nav:current", nav);
+};
 const hiddenGrade = () =>
   nav.view === "practice" && nav.mode === "exam" && !round.submitted;
 function initRound(reset = false) {
@@ -51,7 +72,13 @@ function initRound(reset = false) {
   paper = null;
   result = null;
   if (isExam()) {
-    round = old ? { ...old } : { ...newRound(pool, "exam"), rev: bank.rev };
+    round = old
+      ? { ...old }
+      : {
+          ...newRound(pool, "exam"),
+          rev: bank.rev,
+          optionSeed: uid(),
+        };
     if (
       !round.paper &&
       !round.submitted &&
@@ -81,6 +108,7 @@ function initRound(reset = false) {
   } else {
     round = {
       ...newRound(pool, nav.view === "practice" ? nav.mode : nav.view),
+      optionSeed: uid(),
       rev: bank.rev,
     };
     setRound();
@@ -152,7 +180,7 @@ function mapMarkup() {
       : "")
   );
 }
-function render() {
+function render(updateChoice = false) {
   $("bankName").textContent = bank.name;
   $("bankName").hidden = banks.length > 1;
   $("bankSelect").hidden = banks.length < 2;
@@ -205,6 +233,7 @@ function render() {
     return;
   }
   const c = owner(q.id),
+    options = optionOrder(c.options, round.optionSeed),
     selected = pick(q.id),
     graded = !hide && (selected != null || round.submitted),
     marked = records.get(flag("fav", q.id));
@@ -243,15 +272,38 @@ function render() {
       ? '<span class="blank solved">' + esc(q.answer) + "</span>"
       : '<span class="blank" aria-label="填空">&nbsp;</span>',
   );
-  $("main").innerHTML =
+  const markup =
     crumb +
-    `<div class="progress-head"><div class="number"><strong>${String(round.pos + 1).padStart(2, "0")}</strong> / ${n}</div><div class="progress-wrap"><progress value="${done}" max="${n}" aria-label="练习进度"></progress>${pct}%</div></div><div class="question-block"><div class="stem"><small>${esc(q.section)} · 原题 ${esc(q.number)}</small><h1 class="question">${stem}</h1></div><button class="plain bookmark ${marked ? "on" : ""}" data-act="mark" aria-pressed="${!!marked}">${icon("bookmark")}${marked ? "已收藏" : "收藏"}</button></div><h2 class="options-title">选项 <span>从下列 ${c.options.length} 项中选择 1 项</span></h2><div class="options ${c.options.some((s) => s.length > 30) ? "long" : ""}">${c.options.map((o, i) => `<button class="option ${graded && o === q.answer ? "right" : selected === o ? (graded ? "wrong" : "chosen") : ""}" data-opt="${i}" ${graded ? "disabled" : ""}>${esc(o)}${graded && o === q.answer ? " ✓" : graded && o === selected ? " ×" : ""}</button>`).join("")}</div>${graded ? `<div class="feedback ${q.answer === selected ? "" : "bad"}" role="status"><strong>${selected == null ? "未作答" : q.answer === selected ? "回答正确" : "回答错误"} · 正确答案：${esc(q.answer)}</strong><p>${esc(q.translation)}</p><p>${esc(q.explanation)}</p></div>` : ""}<div class="bottom"><button data-act="prev" ${!round.pos ? "disabled" : ""}>${icon("left")} 上一题</button><button class="plain small-only" id="showMap" data-act="map">答题卡</button><button class="primary" data-act="next">${round.pos < n - 1 ? "下一题" : hide ? "交卷" : "查看结果"} ${icon("right")}</button></div>`;
+    `<div class="progress-head"><div class="number"><strong>${String(round.pos + 1).padStart(2, "0")}</strong> / ${n}</div><div class="progress-wrap"><progress value="${done}" max="${n}" aria-label="练习进度"></progress>${pct}%</div></div><div class="question-block"><div class="stem"><small>${esc(q.section)} · 原题 ${esc(q.number)}</small><h1 class="question" tabindex="-1">${stem}</h1></div><button class="plain bookmark ${marked ? "on" : ""}" data-act="mark" aria-pressed="${!!marked}">${icon("bookmark")}${marked ? "已收藏" : "收藏"}</button></div><h2 class="options-title">选项 <span>从下列 ${c.options.length} 项中选择 1 项</span></h2><div class="options ${c.options.some((s) => s.length > 30) ? "long" : ""}">${options.map((o, i) => `<button class="option ${graded && o === q.answer ? "right" : selected === o ? (graded ? "wrong" : "chosen") : ""}" data-opt="${i}" aria-pressed="${selected === o}" aria-disabled="${graded}">${esc(o)}${graded && o === q.answer ? " ✓" : graded && o === selected ? " ×" : ""}</button>`).join("")}</div>${graded ? `<div class="feedback ${q.answer === selected ? "" : "bad"}" role="status"><strong>${selected == null ? "未作答" : q.answer === selected ? "回答正确" : "回答错误"} · 正确答案：${esc(q.answer)}</strong><p>${esc(q.translation)}</p><p>${esc(q.explanation)}</p></div>` : ""}<div class="bottom"><button data-act="prev" ${!round.pos ? "disabled" : ""}>${icon("left")} 上一题</button><button class="plain small-only" id="showMap" data-act="map">答题卡</button><button class="primary" data-act="next">${round.pos < n - 1 ? "下一题" : hide ? "交卷" : "查看结果"} ${icon("right")}</button></div>`;
+  if (!updateChoice) {
+    $("main").innerHTML = markup;
+    return;
+  }
+  const next = document.createElement("template");
+  next.innerHTML = markup;
+  for (const name of [".progress-head", ".stem"])
+    document.querySelector(name).replaceWith(next.content.querySelector(name));
+  const feedback = next.content.querySelector(".feedback");
+  if (feedback) {
+    const prior = $("main").querySelector(".feedback");
+    if (prior) prior.replaceWith(feedback);
+    else $("main").querySelector(".bottom").before(feedback);
+  }
+  const buttons = $("main").querySelectorAll("[data-opt]");
+  next.content.querySelectorAll("[data-opt]").forEach((fresh, i) => {
+    buttons[i].className = fresh.className;
+    for (const attr of ["aria-pressed", "aria-disabled"])
+      buttons[i].setAttribute(attr, fresh.getAttribute(attr));
+    if (buttons[i].textContent !== fresh.textContent)
+      buttons[i].textContent = fresh.textContent;
+  });
 }
 function go(pos) {
   round.pos = pos;
   round.summary = false;
   setRound();
   render();
+  document.querySelector(".question")?.focus({ preventScroll: true });
   if (innerWidth <= 600) window.scrollTo(0, 0);
 }
 function visit(view) {
@@ -302,7 +354,8 @@ function act(name) {
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
-  if (!b || b.disabled || !bank) return;
+  if (!b || b.disabled || b.getAttribute("aria-disabled") === "true" || !bank)
+    return;
   if (b.dataset.view) return visit(b.dataset.view);
   if (b.dataset.chapter) {
     nav.chapter = b.dataset.chapter;
@@ -316,13 +369,17 @@ document.addEventListener("click", (e) => {
   if (b.dataset.opt !== undefined) {
     const id = round.order[round.pos],
       q = activeQuestions().get(id),
-      choice = owner(id).options[Number(b.dataset.opt)];
+      choice = optionOrder(owner(id).options, round.optionSeed)[
+        Number(b.dataset.opt)
+      ];
+    if (activeQuestions().get(id)?.previousAnswer)
+      records.set("origin:" + round.id + ":" + id, bank.rev);
     records.set("pick:" + round.id + ":" + id, choice);
     if (!hiddenGrade() && choice !== q.answer)
       records.set(flag("wrong", id), true);
     if (nav.view === "wrong" && choice === q.answer)
       records.set(flag("wrong", id), false);
-    render();
+    render(true);
   }
 });
 document.addEventListener("change", (e) => {
@@ -367,17 +424,13 @@ $("authForm").onsubmit = async (e) => {
       "/api/" + (register ? "register" : "login"),
       Object.fromEntries(new FormData(e.target)),
     );
+    localStorage.removeItem("shiti.logout");
     if ($("mergeGuest").checked && !user) {
       const accountRecords = new Records(signed);
-      for (const r of records.rows.values()) {
-        if (r.key === "nav:migrated") continue;
-        const existing = accountRecords.rows.get(r.key);
-        if (!existing || existing.stamp < r.stamp) {
-          accountRecords.persist({ ...r, dirty: true });
-          accountRecords.pending.add(r.key);
-        }
-      }
+      await accountRecords.sync();
+      mergeGuest(accountRecords, records);
       await accountRecords.sync().catch(() => {});
+      accountRecords.stop();
     }
     location.replace("/");
   } catch (e) {
@@ -394,25 +447,121 @@ $("syncNow").onclick = async () => {
     $("authError").textContent = e.message;
   }
 };
+async function revokePending() {
+  const id = localStorage.getItem("shiti.logout");
+  if (!id) return;
+  await api("/api/logout", { userId: id });
+  if (localStorage.getItem("shiti.logout") === id)
+    localStorage.removeItem("shiti.logout");
+}
 $("logout").onclick = async () => {
+  if (!user) return;
+  localStorage.setItem("shiti.logout", user.id);
+  records.stop();
+  user = null;
+  records = new Records(null);
+  $("loginText").textContent = "登录";
+  $("account").close();
+  nav = records.get("nav:current") || {
+    view: "practice",
+    mode: "ordered",
+    chapter: "",
+  };
+  if (banks.length)
+    await loadBank(
+      banks.find((b) => b.id === nav.bank)?.id || bank?.id || banks[0].id,
+    );
   try {
-    await records.sync();
-    await api("/api/logout", {});
-    location.replace("/");
-  } catch (e) {
-    $("authError").textContent = e.message;
+    await revokePending();
+    notify("已安全退出");
+  } catch {
+    notify("此设备已退出，服务端撤销未确认。共用设备请联网后确认。");
   }
+};
+function syncMessage() {
+  $("syncStatus").textContent = records?.status || "";
+  $("storageWarning").hidden = !records?.unsaved.size;
+}
+document.addEventListener("shiti-sync", syncMessage);
+$("exportRecords").onclick = () => {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify([...records.rows.values()])], {
+      type: "application/json",
+    }),
+  );
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "拾题-本机学习记录.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+function remoteProgress() {
+  const next = records.get("nav:current"),
+    remote = bank && records.get(runKey());
+  const changed =
+    next &&
+    (JSON.stringify(next) !== JSON.stringify(nav) ||
+      (remote && (remote.pos !== round?.pos || remote.id !== round?.id)));
+  $("resumeRemote").hidden = !changed;
+  if (!changed && bank) {
+    initRound();
+    render();
+  }
+}
+$("resumeRemote").onclick = () => location.reload();
+$("history").onclick = () => {
+  const entries = [...records.rows.values()]
+    .filter((r) => r.key.startsWith("history:"))
+    .sort((a, b) => b.stamp.localeCompare(a.stamp));
+  $("historyList").replaceChildren();
+  for (const row of entries) {
+    const { scope, round: entry } = row.value;
+    const [, bankId, chapter, mode] = scope.split(":");
+    const b = banks.find((b) => b.id === bankId),
+      score = records.get("result:" + entry.id);
+    const btn = document.createElement("button");
+    btn.textContent = [
+      b?.name || bankId,
+      bankId === bank?.id ? chapters.get(chapter)?.name || chapter : chapter,
+      modes[mode] || { fav: "收藏", wrong: "错题" }[mode],
+      new Date(Number(row.stamp.slice(0, 13))).toLocaleString(),
+      score ? score.score + " 分" : entry.order.length + " 题",
+    ].join(" · ");
+    btn.disabled = !b;
+    btn.onclick = async () => {
+      const active = records.get(scope);
+      if (active && active.id !== entry.id)
+        records.set("history:" + active.id, { scope, round: active });
+      if (active?.id !== entry.id) records.set(scope, entry);
+      nav = {
+        bank: bankId,
+        chapter,
+        mode: modes[mode] ? mode : "ordered",
+        view: modes[mode] ? "practice" : mode,
+      };
+      $("historyDialog").close();
+      await loadBank(bankId);
+    };
+    $("historyList").append(btn);
+  }
+  if (!entries.length) $("historyList").textContent = "暂无学习记录";
+  $("historyDialog").showModal();
 };
 async function init() {
   [banks, { user }] = await Promise.all([
     api("/api/banks"),
     api("/api/session"),
   ]);
+  if (localStorage.getItem("shiti.logout") === user?.id) {
+    user = null;
+    revokePending().catch(() => notify("此设备已退出，服务端撤销未确认"));
+  }
   records = new Records(user);
+  const cached = records.rows.size > 0;
   if (user) {
     $("loginText").textContent = "账户";
     try {
-      await records.sync();
+      if (!cached) await records.sync();
     } catch {
       notify(records.status);
     }
@@ -425,14 +574,24 @@ async function init() {
   if (banks.length)
     await loadBank(banks.find((b) => b.id === nav.bank)?.id || banks[0].id);
   else $("main").textContent = "暂无已发布题库。";
+  if (user && cached)
+    records
+      .sync()
+      .then(remoteProgress)
+      .catch(() => notify(records.status));
+  syncMessage();
   if (new URLSearchParams(location.search).has("login")) account();
 }
 init().catch((e) => {
   $("main").textContent = "题库加载失败：" + e.message;
 });
-window.addEventListener("online", () =>
-  records?.sync().catch((e) => notify(e.message)),
-);
+window.addEventListener("online", () => {
+  revokePending().catch(() => {});
+  records
+    ?.sync()
+    .then(remoteProgress)
+    .catch((e) => notify(e.message));
+});
 document.addEventListener("visibilitychange", async () => {
   if (!records || document.hidden) return;
   try {
@@ -446,10 +605,7 @@ document.addEventListener("visibilitychange", async () => {
     }
     const b = banks.find((b) => b.id === bank?.id) || banks[0];
     if (b.id !== bank?.id || b.rev !== prev) await loadBank(b.id);
-    else {
-      initRound();
-      render();
-    }
+    else if (user) remoteProgress();
   } catch (e) {
     notify(e.message);
   }

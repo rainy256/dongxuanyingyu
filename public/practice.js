@@ -33,3 +33,19 @@ export function stats(order, questions, pick) {
     accuracy: done ? Math.round((100 * correct) / done) : 0,
   };
 }
+
+// A persisted per-round seed lets every device reconstruct the same Fisher-Yates permutation.
+export function optionOrder(options, seed) {
+  if (!seed) return options;
+  let state = 2166136261;
+  for (const c of seed) state = Math.imul(state ^ c.charCodeAt(0), 16777619);
+  const copy = [...options];
+  for (let i = copy.length - 1; i > 0; i--) {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    const j = Math.floor(((state >>> 0) / 4294967296) * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}

@@ -68,12 +68,25 @@ async function refresh(id) {
     throw e;
   }
 }
-async function save(draft, id = bank?.id, rev = bank?.rev) {
+async function save(draft, id = bank?.id, rev = bank?.rev, operation) {
   const seq = generation;
-  const r = await admin("save", { id, rev, bank: draft });
+  let r;
+  try {
+    r = await admin("save", { id, rev, bank: draft, operation });
+  } catch (e) {
+    if (e.status === 409 && generation === seq) {
+      await refresh(id);
+      notify("草稿已更新，请重新编辑或重新预览");
+    }
+    throw e;
+  }
   if (generation !== seq) return;
-  await refresh(r.id);
-  notify("草稿已保存");
+  try {
+    await refresh(r.id);
+    notify("草稿已保存");
+  } catch {
+    notify("已保存，列表未刷新，请点击重新载入");
+  }
 }
 function render() {
   if (!bank) {
@@ -81,15 +94,23 @@ function render() {
     return;
   }
   const current = banks.find((b) => b.id === bank.id),
-    status =
-      current.published == null
+    status = current.archived
+      ? "已归档"
+      : current.published == null
         ? "草稿"
         : current.published === current.rev
           ? "已发布"
           : "有待发布的修改";
   $("content").innerHTML =
-    `<section><div class="toolbar"><select id="banks" aria-label="管理题库">${banks.map((b) => `<option value="${b.id}" ${b.id === bank.id ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select><span class="status">${status} · ${current.count} 题</span></div><div class="toolbar">${button("rename", "重命名")}${button("export", "导出 JSON")}<button class="primary" data-cmd="publish">发布草稿</button>${current.published ? button("unpublish", "撤下发布") : ""}${button("delete", "删除题库")}</div></section><section><div class="toolbar"><h2>章节与题目</h2>${button("newChapter", "新增章节")}</div>${bank.chapters.length ? `<div class="toolbar"><select id="chapters" aria-label="管理章节">${bank.chapters.map((c) => `<option value="${esc(c.id)}" ${c.id === chapterId ? "selected" : ""}>${esc(c.name)}（${c.questions.length}）</option>`).join("")}</select>${button("editChapter", "编辑章节及词汇池")}${button("delChapter", "删除章节")}</div><div class="toolbar"><input id="search" aria-label="搜索题干或答案" placeholder="搜索本章题干或答案" value="${esc(search)}">${button("newQ", "新增题目")}${button("deleteSelected", "删除所选")}</div><div id="table"></div>` : ""}</section>`;
-  table();
+    `<section><div class="toolbar"><select id="banks" aria-label="管理题库">${banks.map((b) => `<option value="${b.id}" ${b.id === bank.id ? "selected" : ""}>${esc(b.name)} · ${esc(b.id)}</option>`).join("")}</select><span class="status">${status} · ${current.count} 题</span></div><div class="toolbar">${button("rename", "重命名")}${button("export", "导出 JSON")}<button class="primary" data-cmd="publish">发布草稿</button>${current.published ? button("unpublish", "撤下发布") : ""}${button("archive", "归档题库")}</div></section><section><div class="toolbar"><h2>章节与题目</h2>${button("newChapter", "新增章节")}</div>${bank.chapters.length ? `<div class="toolbar"><select id="chapters" aria-label="管理章节">${bank.chapters.map((c) => `<option value="${esc(c.id)}" ${c.id === chapterId ? "selected" : ""}>${esc(c.name)}（${c.questions.length}）</option>`).join("")}</select>${button("editChapter", "编辑章节及词汇池")}${button("delChapter", "删除章节")}</div><div class="toolbar"><input id="search" aria-label="搜索题干或答案" placeholder="搜索本章题干或答案" value="${esc(search)}">${button("newQ", "新增题目")}${button("deleteSelected", "删除所选")}</div><div id="table"></div>` : ""}</section>`;
+  if (current.archived) {
+    const section = $("content").querySelector("section");
+    section.querySelector(".toolbar:last-child").innerHTML =
+      button("restore", "恢复题库") +
+      button("export", "导出 JSON") +
+      button("delete", "永久删除");
+    section.nextElementSibling.remove();
+  } else table();
 }
 function table() {
   if (!$("table")) return;
@@ -197,7 +218,7 @@ async function preview() {
               .join("")}</details>`,
         )
         .join("");
-    pending = { data, append, ctx, target };
+    pending = { data, append, ctx, target, operation: crypto.randomUUID() };
     $("confirmImport").disabled = false;
   } catch (e) {
     if (seq === importVersion)
@@ -210,12 +231,15 @@ async function command(cmd) {
     return;
   }
   if (cmd === "new" || cmd === "rename") {
-    const isNew = cmd === "new";
+    const isNew = cmd === "new",
+      operation = crypto.randomUUID();
     form(
       isNew ? "创建题库" : "重命名题库",
       input("name", "题库名称", isNew ? "" : bank.name),
       (v) =>
-        isNew ? save({ ...v, chapters: [] }, null, 0) : save({ ...bank, ...v }),
+        isNew
+          ? save({ ...v, chapters: [] }, null, 0, operation)
+          : save({ ...bank, ...v }),
     );
     return;
   }
@@ -232,24 +256,39 @@ async function command(cmd) {
       throw Error("请重新预览");
     if (pending.append)
       await save(pending.data, pending.ctx.id, pending.ctx.rev);
-    else await save(pending.data, null, 0);
+    else await save(pending.data, null, 0, pending.operation);
     $("importer").close();
     return;
   }
   if (!bank) return;
-  if (["publish", "unpublish", "delete"].includes(cmd)) {
+  if (["publish", "unpublish", "archive", "restore", "delete"].includes(cmd)) {
     if (
       !confirm(
         {
           publish: "将当前草稿发布到前台",
           unpublish: "从前台撤下此题库",
-          delete: "永久删除题库和全部版本",
-        }[cmd] + "？",
+          archive: "归档并从前台隐藏，稍后可以恢复",
+          restore: "恢复归档前的发布状态",
+          delete: "永久删除归档题库和全部版本",
+        }[cmd] +
+          "？\n" +
+          bank.name +
+          " · " +
+          bank.id +
+          "\n草稿 v" +
+          bank.rev +
+          " · 发布 " +
+          (banks.find((x) => x.id === bank.id)?.published ?? "无"),
       )
     )
       return;
     const ctx = identity();
-    await admin(cmd, { id: ctx.id, rev: ctx.rev });
+    const confirmation =
+      cmd === "delete"
+        ? prompt("再次确认，请输入题库 ID：" + ctx.id)
+        : undefined;
+    if (cmd === "delete" && confirmation !== ctx.id) return;
+    await admin(cmd, { id: ctx.id, rev: ctx.rev, confirmation });
     if (matches(ctx)) await refresh(ctx.id);
     notify("操作已完成");
     return;

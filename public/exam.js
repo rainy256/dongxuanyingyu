@@ -53,6 +53,7 @@ export function submitPaper(round, chapter, pick) {
   return {
     id: round.id,
     paper: round.paper,
+    optionSeed: round.optionSeed ?? null,
     rev: round.rev,
     order: [...round.order],
     choices,

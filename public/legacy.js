@@ -27,7 +27,12 @@ export function migrateLegacy(records, bank) {
     for (const id of ids) {
       const k = c.id + "::" + id.slice(c.id.length + 1),
         answer = old.answers?.[k]?.selected;
-      if (c.options.includes(answer))
+      if (
+        c.options.includes(answer) ||
+        (answer &&
+          c.questions.find((q) => q.id === id)?.previousAnswer?.value ===
+            answer)
+      )
         records.set("pick:" + r.id + ":" + id, answer);
       if (old.marks?.[k]) records.set("fav:medical:" + id, true);
       if (old.wrong?.[k]) records.set("wrong:medical:" + id, true);

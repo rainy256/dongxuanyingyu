@@ -66,8 +66,8 @@ async function route(req, env) {
   if (m === "POST" && /^\/api\/(login|register|logout|bootstrap)$/.test(p))
     return authenticate(p.split("/").pop(), req, env, await body(req));
   const admin = p.startsWith("/api/admin/");
-  if (admin && (await current(req, db))?.role !== "admin")
-    throw fail(403, "需要管理员权限");
+  const operator = admin ? await current(req, db) : null;
+  if (admin && operator?.role !== "admin") throw fail(403, "需要管理员权限");
   const path = admin ? p.slice(10) : p.slice(4);
   if (m === "GET" && path === "/banks")
     return Response.json(await listBanks(db, admin));
@@ -79,24 +79,60 @@ async function route(req, env) {
   if (admin && m === "POST") {
     const d = await body(req);
     if (path === "/save") {
+      if (d.operation)
+        check(!d.id && /^[0-9a-f-]{36}$/i.test(d.operation), "创建操作号无效");
       check(!d.id || /^[\w-]{1,80}$/.test(d.id), "题库 ID 错误");
       if (d.id && d.bank?.id && d.id !== d.bank.id)
         throw fail(409, "题库目标不一致，请重新载入并预览");
       return Response.json(
-        await save(db, d.id || crypto.randomUUID(), d.id ? d.rev : 0, d.bank),
+        await save(
+          db,
+          d.id || d.operation || crypto.randomUUID(),
+          d.id ? d.rev : 0,
+          d.bank,
+          !!d.operation,
+        ),
       );
     }
     if (path === "/preview") {
-      return Response.json({ count: validate(d.bank, true) });
+      return Response.json({ count: validate(d.bank) });
     }
-    if (["/publish", "/unpublish", "/delete"].includes(path))
-      return Response.json(await changeStatus(db, d.id, d.rev, path.slice(1)));
+    if (
+      ["/publish", "/unpublish", "/archive", "/restore", "/delete"].includes(
+        path,
+      )
+    )
+      return Response.json(
+        await changeStatus(
+          db,
+          d.id,
+          d.rev,
+          path.slice(1),
+          operator.id,
+          d.confirmation,
+        ),
+      );
   }
   if (p === "/api/learning") {
     const u = await current(req, db);
     if (!u) throw fail(401, "请登录后同步");
     if (m === "GET") {
       if (url.searchParams.get("user") !== u.id) throw fail(409, "账户已切换");
+      if (url.searchParams.has("cursor")) {
+        const cursor = Number(url.searchParams.get("cursor"));
+        check(Number.isSafeInteger(cursor) && cursor >= 0, "游标无效");
+        const { results } = await db
+          .prepare(
+            "SELECT key,value,stamp,seq FROM learning WHERE user_id=? AND seq>? ORDER BY seq LIMIT 100",
+          )
+          .bind(u.id, cursor)
+          .all();
+        return Response.json({
+          rows: results.map((r) => ({ ...r, value: JSON.parse(r.value) })),
+          cursor: results.at(-1)?.seq ?? cursor,
+          more: results.length === 100,
+        });
+      }
       const rows = await db
         .prepare(
           "SELECT key,value,stamp FROM learning WHERE user_id=? AND key>? ORDER BY key LIMIT 100",
@@ -114,7 +150,7 @@ async function route(req, env) {
       for (const r of d.rows)
         check(
           typeof r.key === "string" &&
-            /^(nav|run|pick|fav|wrong|paper|result):[\w:.-]{1,230}$/.test(
+            /^(nav|run|pick|fav|wrong|paper|result|history|origin):[\w:.-]{1,230}$/.test(
               r.key,
             ) &&
             /^\d{13}-[\w-]{1,40}$/.test(r.stamp) &&
@@ -133,16 +169,14 @@ async function route(req, env) {
           )
           .bind(u.id, JSON.stringify(d.rows))
           .run();
-      const immutable = d.rows
-        .filter((r) => r.key.startsWith("result:"))
-        .map((r) => r.key);
-      const final = immutable.length
+      const keys = d.rows.map((r) => r.key);
+      const final = keys.length
         ? (
             await db
               .prepare(
                 "SELECT key,value,stamp FROM learning WHERE user_id=? AND key IN (SELECT value FROM json_each(?))",
               )
-              .bind(u.id, JSON.stringify(immutable))
+              .bind(u.id, JSON.stringify(keys))
               .all()
           ).results
         : [];

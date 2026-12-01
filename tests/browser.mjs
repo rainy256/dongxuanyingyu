@@ -113,16 +113,26 @@ try {
         .map((k) => JSON.parse(localStorage[k]).value.order),
     );
   const order = await localOrder();
+  const options = await page.locator(".option").allTextContents();
   await page.reload();
   await page.locator(".option").first().waitFor();
   assert.equal(stem, await page.locator(".question").innerText());
   assert.deepEqual(await localOrder(), order);
+  assert.deepEqual(await page.locator(".option").allTextContents(), options);
   const book = await (await api(context, "/api/banks/medical")).json();
   const answer = book.chapters[0].questions.find(
     (q) => q.id === order[0][0],
   ).answer;
   const wrong = book.chapters[0].options.find((o) => o !== answer);
-  await page.getByRole("button", { name: wrong, exact: true }).click();
+  const keyOption = page.getByRole("button", { name: wrong, exact: true });
+  await keyOption.focus();
+  await page.keyboard.press("Space");
+  assert.equal(
+    await page.evaluate(() =>
+      document.activeElement.getAttribute("aria-pressed"),
+    ),
+    "true",
+  );
   assert.match(await page.locator(".feedback").innerText(), /回答错误/);
   assert.equal(await page.locator("progress").getAttribute("value"), "1");
   await page.locator("nav [data-view=wrong]").click();
@@ -214,6 +224,29 @@ try {
       .questions[0].translation,
     "修改后的译文",
   );
+  const empty = {
+    name: "空稿",
+    chapters: [{ id: "empty", name: "空章", options: [], questions: [] }],
+  };
+  const op = crypto.randomUUID();
+  const firstCreate = await (
+    await api(context, "/api/admin/save", { operation: op, bank: empty })
+  ).json();
+  const retryCreate = await (
+    await api(context, "/api/admin/save", { operation: op, bank: empty })
+  ).json();
+  assert.deepEqual(firstCreate, retryCreate);
+  assert.equal(firstCreate.id, op);
+  assert.equal(
+    (await api(context, "/api/admin/preview", { bank: empty })).status(),
+    200,
+  );
+  assert.equal(
+    (await api(context, "/api/admin/publish", firstCreate)).status(),
+    400,
+  );
+  await api(context, "/api/admin/archive", firstCreate);
+  await api(context, "/api/admin/delete", { ...firstCreate, confirmation: op });
   const bad = structuredClone(book);
   bad.chapters.at(-1).questions.at(-1).answer = "missing";
   const r = await api(context, "/api/admin/save", { bank: bad });
@@ -275,7 +308,21 @@ try {
   await scalePage.locator("#rightbar .pager button").last().click();
   assert.match(await scalePage.locator(".number").innerText(), /101/);
   await scalePage.close();
-  assert.equal((await api(context, "/api/admin/delete", large)).status(), 200);
+  assert.equal((await api(context, "/api/admin/delete", large)).status(), 409);
+  assert.equal((await api(context, "/api/admin/archive", large)).status(), 200);
+  assert.equal((await api(context, "/api/banks/" + large.id)).status(), 404);
+  assert.equal((await api(context, "/api/admin/restore", large)).status(), 200);
+  assert.equal((await api(context, "/api/banks/" + large.id)).status(), 200);
+  assert.equal((await api(context, "/api/admin/archive", large)).status(), 200);
+  assert.equal(
+    (
+      await api(context, "/api/admin/delete", {
+        ...large,
+        confirmation: large.id,
+      })
+    ).status(),
+    200,
+  );
   assert.equal((await api(context, "/api/banks/" + large.id)).status(), 404);
   console.log(
     "PASS 章节、新增题目、搜索、批删、备份、重命名、5000题真实本地 D1 保存发布和前台分页",
@@ -323,6 +370,16 @@ try {
     await p2.locator("[data-act=mark]").getAttribute("aria-pressed"),
     "true",
   );
+  await p2.locator("#login").click();
+  await p2.route("**/api/learning**", (r) => r.abort());
+  await p2.route("**/api/logout", (r) => r.abort());
+  await p2.locator("#logout").click();
+  await p2.getByText(/此设备已退出，服务端撤销未确认/).waitFor();
+  assert.equal(await p2.locator("#loginText").innerText(), "登录");
+  assert(await p2.evaluate(() => !!localStorage.getItem("shiti.logout")));
+  await p2.unroute("**/api/logout");
+  await p2.evaluate(() => window.dispatchEvent(new Event("online")));
+  await p2.waitForFunction(() => !localStorage.getItem("shiti.logout"));
   await api(second, "/api/logout", {});
   assert.equal((await api(second, "/api/learning")).status(), 401);
   console.log("PASS 普通账户隔离、来源校验、两浏览器同步、会话退出");
@@ -385,6 +442,13 @@ try {
     "true",
   );
   console.log("PASS 重启 Worker 后题库、云记录与已登录会话持久化");
+  for (let i = 0; i < 36; i++)
+    assert.equal(
+      (
+        await api(second, "/api/login", { username: student, password: pass })
+      ).status(),
+      200,
+    );
   const wrongUser = { username: "ratelimit", password: pass };
   for (let i = 0; i < 10; i++)
     assert.equal((await api(second, "/api/login", wrongUser)).status(), 401);

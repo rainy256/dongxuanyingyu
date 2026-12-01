@@ -69,6 +69,8 @@ export async function authenticate(action, req, env, data) {
   const db = env.DB;
   if (action === "logout") {
     const t = token(req);
+    if (t && data.userId && (await current(req, db))?.id !== data.userId)
+      return Response.json({ ok: true });
     if (t)
       await db
         .prepare("DELETE FROM sessions WHERE token=?")
@@ -93,8 +95,25 @@ export async function authenticate(action, req, env, data) {
     "密码最长 128 位",
   );
   const ip = req.headers.get("CF-Connecting-IP") || "local";
-  await throttle(db, "ip:" + ip, 35);
-  await throttle(db, action + ":" + username.toLowerCase(), 10);
+  await throttle(db, "overall:" + ip, 600);
+  if (action !== "login") {
+    await throttle(db, action + ":ip:" + ip, action === "register" ? 35 : 10);
+    await throttle(db, action + ":" + username.toLowerCase(), 10);
+  } else {
+    const window = Math.floor(Date.now() / 900000);
+    const keys = await Promise.all(
+      ["failure-ip:" + ip, "failure-user:" + username.toLowerCase()].map((k) =>
+        digest(window + k),
+      ),
+    );
+    const blocked = await db
+      .prepare(
+        "SELECT 1 FROM attempts WHERE (key=? AND count>=60) OR (key=? AND count>=10) LIMIT 1",
+      )
+      .bind(...keys)
+      .first();
+    if (blocked) throw fail(429, "失败尝试过多，请于 15 分钟后重试");
+  }
   if (action === "bootstrap") {
     const secret = req.headers.get("X-Setup-Key") || "";
     if (
@@ -111,7 +130,11 @@ export async function authenticate(action, req, env, data) {
       .first();
     const [salt, expected] = (u?.password || "0$0").split("$");
     const actual = await hash(password, salt);
-    if (!u || !equal(actual, expected)) throw fail(401, "账号或密码错误");
+    if (!u || !equal(actual, expected)) {
+      await throttle(db, "failure-ip:" + ip, 60);
+      await throttle(db, "failure-user:" + username.toLowerCase(), 10);
+      throw fail(401, "账号或密码错误");
+    }
   } else {
     check(password.length >= 12, "新密码至少 12 位");
     const salt = random();

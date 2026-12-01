@@ -138,9 +138,10 @@ export function decode(format, input) {
       questions: c.questions.map((q, j) => ({
         ...q,
         type: q.type ?? "pool-fill",
-        id: q.type
-          ? (q.id ?? crypto.randomUUID())
-          : "import-" + i + "-" + (q.id ?? j),
+        id:
+          q.type || typeof q.id === "string"
+            ? (q.id ?? crypto.randomUUID())
+            : "import-" + i + "-" + (q.id ?? j),
         number: q.number ?? String(q.id ?? j + 1),
         section: q.section ?? "",
         translation: q.translation ?? "",
@@ -148,6 +149,6 @@ export function decode(format, input) {
       })),
     }));
   } else check(false, "不支持的文件类型");
-  validate(b, true);
+  validate(b);
   return b;
 }

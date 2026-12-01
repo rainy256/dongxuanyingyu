@@ -122,3 +122,27 @@ npm run test:browser
 - [D1 Workers Binding 与批处理](https://developers.cloudflare.com/d1/worker-api/d1-database/)
 - [D1 数据导入与导出](https://developers.cloudflare.com/d1/best-practices/import-export-data/)
 - [D1 免费套餐额度](https://developers.cloudflare.com/d1/platform/pricing/)
+
+## 轮次、归档与修订
+
+- 顶部“记录”可重新打开本机或当前账户中的历史轮次。普通练习的游客合并会补入尚未作答的题，冲突作答可打开原轮次查看。新轮次固定本轮选项排列，每次选择按答案值保存。
+- 新模拟卷保存当版题面、词汇池、题序、逐题判定、未答数、总分和交卷时间。刷新、重新登录或题库改版后仍可回看。缺少可靠快照的老卷会标明“旧版成绩无法完整复原”。
+- 同步按账户和递增游标分页，写入冲突采用服务端确认值。离线退出保留原账号的待传队列。看到“服务端撤销未确认”时，在该设备恢复网络以完成撤销。存储写满时可用提示旁的“导出记录”保留内存中的更改。
+- 管理后台的“撤下发布”只清空发布指针。“归档题库”保留指针和内容，“恢复题库”恢复原可见性。只有归档题库提供永久删除，须输入完整题库 ID 再确认。D1 的 admin_events 记录操作账号、目标、动作、结果与时间。
+- 四种格式都可导入草稿。草稿导出为 JSON 后可按原章节及题目 ID 导回。空章可以保存，发布前必须补齐题目。切库会关闭编辑框并使预览失效，草稿冲突后需要重新检查。
+- 管理员忘记密码时，由有目标 D1 编辑权限的运维人员在受信任终端运行以下命令。脚本只轮换匹配管理员的密码并撤销该账号会话。Cloudflare 控制台可移除或替换 ADMIN_SETUP_KEY；已初始化的库有唯一管理员约束。
+
+```sh
+python3 scripts/admin-recover.py <正式库UUID>
+```
+
+生产内容和 Worker 可以分别回退。先在 D1 核对目标库 ID、当前发布版本、目标版本的 released 标记和题量。以下示例只适用于 medical 已发布 v2 且需要切回曾发布的 v1。检查返回恰好一行；草稿、用户和学习记录保留。
+
+```sql
+UPDATE question_banks SET published=1,updated_at=unixepoch()
+WHERE id='medical' AND published=2 AND archived=0
+  AND EXISTS(SELECT 1 FROM editions WHERE bank='medical' AND rev=1 AND released=1)
+RETURNING id,draft,published;
+```
+
+医学英语变更清单与待核教材术语见[第 2 版审校单](docs/医学英语修订.md)。

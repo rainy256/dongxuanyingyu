@@ -19,7 +19,10 @@ export async function api(path, data) {
         },
   );
   const v = await r.json();
-  if (!r.ok) throw Error(v.error || "请求失败，请重试");
+  if (!r.ok)
+    throw Object.assign(Error(v.error || "请求失败，请重试"), {
+      status: r.status,
+    });
   return v;
 }
 let timer;
