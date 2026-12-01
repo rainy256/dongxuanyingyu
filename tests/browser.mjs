@@ -1,3 +1,4 @@
+import { frozenPaper, switchGuard } from "./revisions.mjs";
 import { chromium, webkit, devices } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -141,6 +142,7 @@ try {
   await page.locator("[data-act=next]").click();
   await page.getByText("测试已交卷", { exact: true }).waitFor();
   console.log("PASS 游客、稳定随机、错题收藏、刷新续练、模拟交卷、统计");
+  await frozenPaper(chrome, base, book);
   const bootstrap = await api(
     context,
     "/api/bootstrap",
@@ -199,6 +201,10 @@ try {
   await page.getByText("已发布 · 1 题", { exact: true }).waitFor();
   assert.equal((await (await api(context, "/api/banks")).json()).length, 2);
   const newId = await page.locator("#banks").inputValue();
+  await switchGuard(page, "medical");
+  await page.getByText("已发布 · 122 题", { exact: true }).waitFor();
+  await page.locator("#banks").selectOption(newId);
+  await page.getByText("已发布 · 1 题", { exact: true }).waitFor();
   await page.locator("[data-edit]").click();
   await page.locator("[name=translation]").fill("修改后的译文");
   await page.locator("#editForm .primary").click();

@@ -1,3 +1,4 @@
+import { freezePaper, openPaper, submitPaper } from "./exam.js";
 import { migrateLegacy } from "./legacy.js";
 import { $, esc, api, notify } from "./common.js";
 import { icon } from "./icons.js";
@@ -23,7 +24,20 @@ const scope = () =>
     nav.view === "practice" ? nav.mode : nav.view,
   ].join(":");
 const runKey = () => "run:" + scope();
-const pick = (id) => records.get("pick:" + round.id + ":" + id);
+let paper, examQuestions, result, resultIndex;
+const isExam = () => nav.view === "practice" && nav.mode === "exam";
+const activeQuestions = () => (paper ? examQuestions : questions);
+const owner = (id) => paper || owners.get(id);
+const rawPick = (id) => records.get("pick:" + round.id + ":" + id);
+const pick = (id) =>
+  result ? paper?.options[result.choices[resultIndex.get(id)]] : rawPick(id);
+function useResult(saved) {
+  result = saved;
+  if (!saved) return;
+  round.submitted = true;
+  round.order = saved.order;
+  resultIndex = new Map(saved.order.map((id, i) => [id, i]));
+}
 const setRound = () => records.set(runKey(), round);
 const saveNav = () => records.set("nav:current", nav);
 const hiddenGrade = () =>
@@ -34,6 +48,26 @@ function initRound(reset = false) {
       ? chapters.get(nav.chapter)?.questions.map((q) => q.id) || []
       : [...questions.keys()].filter((id) => records.get(flag(nav.view, id)));
   const old = reset ? null : records.get(runKey());
+  paper = null;
+  result = null;
+  if (isExam()) {
+    round = old ? { ...old } : { ...newRound(pool, "exam"), rev: bank.rev };
+    if (
+      !round.paper &&
+      !round.submitted &&
+      round.rev === bank.rev &&
+      chapters.has(nav.chapter)
+    ) {
+      round.paper = freezePaper(records, bank, chapters.get(nav.chapter));
+      setRound();
+    }
+    if (round.paper) {
+      paper = openPaper(records, round.paper);
+      if (paper) examQuestions = new Map(paper.questions.map((q) => [q.id, q]));
+      useResult(records.get("result:" + round.id));
+    }
+    return;
+  }
   if (old) {
     round = { ...old, order: old.order.filter((id) => questions.has(id)) };
     if (nav.view === "practice" && old.rev !== bank.rev) {
@@ -76,7 +110,12 @@ async function loadBank(id) {
   nav = {
     ...nav,
     bank: id,
-    chapter: chapters.has(nav.chapter) ? nav.chapter : bank.chapters[0]?.id,
+    chapter:
+      chapters.has(nav.chapter) ||
+      (nav.mode === "exam" &&
+        records.get("run:" + [id, nav.chapter, "exam"].join(":")))
+        ? nav.chapter
+        : bank.chapters[0]?.id,
   };
   saveNav();
   initRound();
@@ -97,7 +136,11 @@ function mapMarkup() {
               ? "未答"
               : hiddenGrade()
                 ? "已选"
-                : v === questions.get(id).answer
+                : (
+                      result
+                        ? result.verdicts[resultIndex.get(id)] === 2
+                        : v === activeQuestions().get(id).answer
+                    )
                   ? "答对"
                   : "答错";
         return `<button class="${v == null ? "" : state === "答错" ? "incorrect" : "done"} ${i === round.pos ? "current" : ""} ${mark ? "marked" : ""}" data-pos="${i}" ${i === round.pos ? 'aria-current="step"' : ""} aria-label="第 ${i + 1} 题，${state}${mark ? "，已收藏" : ""}">${i + 1}</button>`;
@@ -128,9 +171,32 @@ function render() {
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("active", b.dataset.view === nav.view));
-  const { done, correct, pct, accuracy } = stats(round.order, questions, pick),
+  if (isExam() && (!paper || (round.submitted && !result))) {
+    $("rightbar").hidden = true;
+    const legacy = round.submitted && !round.paper;
+    const knownScore =
+      legacy && Number.isFinite(round.score)
+        ? " · 原记录得分 " + round.score
+        : "";
+    $("main").innerHTML =
+      '<div class="empty"><h1>' +
+      (legacy
+        ? "旧版成绩无法完整复原" + knownScore
+        : "试卷快照尚未完整，请先同步记录") +
+      '</h1><button data-act="restart">开始新一轮</button><button data-act="ordered">顺序练习</button></div>';
+    return;
+  }
+  const { done, correct, pct, accuracy } = result
+      ? {
+          ...result,
+          pct: Math.round((100 * result.done) / result.total),
+          accuracy: result.done
+            ? Math.round((100 * result.correct) / result.done)
+            : 0,
+        }
+      : stats(round.order, activeQuestions(), pick),
     n = round.order.length,
-    q = questions.get(round.order[round.pos]),
+    q = activeQuestions().get(round.order[round.pos]),
     hide = hiddenGrade();
   $("rightbar").hidden = !n;
   if (!q) {
@@ -138,7 +204,7 @@ function render() {
       `<div class="empty"><h1>${nav.view === "fav" ? "暂无收藏" : nav.view === "wrong" ? "暂无错题" : "暂无题目"}</h1><p>${esc(bank.name)}</p><button data-view="practice">返回题库</button></div>`;
     return;
   }
-  const c = owners.get(q.id),
+  const c = owner(q.id),
     selected = pick(q.id),
     graded = !hide && (selected != null || round.submitted),
     marked = records.get(flag("fav", q.id));
@@ -169,7 +235,7 @@ function render() {
   if (round.summary) {
     $("main").innerHTML =
       crumb +
-      `<section class="summary"><h1>${round.submitted ? "测试已交卷" : done === n ? "本轮练习完成" : "本轮练习进度"}</h1><p>已答 ${done} / ${n} 题 · 答对 ${correct} 题 · ${round.submitted ? "得分 " + Math.round((100 * correct) / n) : "正确率 " + accuracy + "%"}</p><button class="primary" data-act="review">${done < n && !round.submitted ? "继续未答题" : "查看作答"}</button><button data-act="restart">重新开始</button></section>`;
+      `<section class="summary"><h1>${round.submitted ? "测试已交卷" : done === n ? "本轮练习完成" : "本轮练习进度"}</h1><p>已答 ${done} / ${n} 题 · 答对 ${correct} 题 · ${round.submitted ? "得分 " + result.score : "正确率 " + accuracy + "%"}</p><button class="primary" data-act="review">${done < n && !round.submitted ? "继续未答题" : "查看作答"}</button><button data-act="restart">重新开始</button></section>`;
     return;
   }
   const stem = esc(q.sentence).replace(/_{3,}/g, () =>
@@ -197,6 +263,10 @@ function visit(view) {
 }
 function act(name) {
   const id = round.order[round.pos];
+  if (name === "ordered") {
+    nav.mode = "ordered";
+    return visit("practice");
+  }
   if (name === "map") return $("mapDialog").showModal();
   if (name === "mark")
     records.set(flag("fav", id), !records.get(flag("fav", id)));
@@ -216,9 +286,12 @@ function act(name) {
     if (round.pos + 1 < round.order.length) return go(round.pos + 1);
     if (hiddenGrade()) {
       if (!confirm("确认交卷？未答题将计为零分。")) return;
-      round.submitted = true;
+      const key = "result:" + round.id;
+      const saved = records.get(key) || submitPaper(round, paper, rawPick);
+      if (!records.get(key)) records.set(key, saved);
+      useResult(saved);
       for (const id of round.order)
-        if (pick(id) !== questions.get(id).answer)
+        if (result.verdicts[resultIndex.get(id)] !== 2)
           records.set(flag("wrong", id), true);
     }
     round.summary = true;
@@ -242,8 +315,8 @@ document.addEventListener("click", (e) => {
   if (b.dataset.act) return act(b.dataset.act);
   if (b.dataset.opt !== undefined) {
     const id = round.order[round.pos],
-      q = questions.get(id),
-      choice = owners.get(id).options[Number(b.dataset.opt)];
+      q = activeQuestions().get(id),
+      choice = owner(id).options[Number(b.dataset.opt)];
     records.set("pick:" + round.id + ":" + id, choice);
     if (!hiddenGrade() && choice !== q.answer)
       records.set(flag("wrong", id), true);

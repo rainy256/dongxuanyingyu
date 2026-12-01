@@ -80,6 +80,8 @@ async function route(req, env) {
     const d = await body(req);
     if (path === "/save") {
       check(!d.id || /^[\w-]{1,80}$/.test(d.id), "题库 ID 错误");
+      if (d.id && d.bank?.id && d.id !== d.bank.id)
+        throw fail(409, "题库目标不一致，请重新载入并预览");
       return Response.json(
         await save(db, d.id || crypto.randomUUID(), d.id ? d.rev : 0, d.bank),
       );
@@ -112,7 +114,9 @@ async function route(req, env) {
       for (const r of d.rows)
         check(
           typeof r.key === "string" &&
-            /^(nav|run|pick|fav|wrong):[\w:.-]{1,230}$/.test(r.key) &&
+            /^(nav|run|pick|fav|wrong|paper|result):[\w:.-]{1,230}$/.test(
+              r.key,
+            ) &&
             /^\d{13}-[\w-]{1,40}$/.test(r.stamp) &&
             r.value !== undefined &&
             new TextEncoder().encode(JSON.stringify(r.value)).length <= 1000000,
@@ -125,11 +129,27 @@ async function route(req, env) {
       if (d.rows.length)
         await db
           .prepare(
-            "INSERT INTO learning(user_id,key,value,stamp) SELECT ?1,value->>'key',value->'value',value->>'stamp' FROM json_each(?2) WHERE true ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,stamp=excluded.stamp,updated_at=unixepoch() WHERE excluded.stamp>learning.stamp",
+            "INSERT INTO learning(user_id,key,value,stamp) SELECT ?1,value->>'key',value->'value',value->>'stamp' FROM json_each(?2) WHERE true ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,stamp=excluded.stamp,updated_at=unixepoch() WHERE excluded.stamp>learning.stamp AND learning.key NOT LIKE 'result:%' AND learning.key NOT LIKE 'paper:%'",
           )
           .bind(u.id, JSON.stringify(d.rows))
           .run();
-      return Response.json({ ok: true });
+      const immutable = d.rows
+        .filter((r) => r.key.startsWith("result:"))
+        .map((r) => r.key);
+      const final = immutable.length
+        ? (
+            await db
+              .prepare(
+                "SELECT key,value,stamp FROM learning WHERE user_id=? AND key IN (SELECT value FROM json_each(?))",
+              )
+              .bind(u.id, JSON.stringify(immutable))
+              .all()
+          ).results
+        : [];
+      return Response.json({
+        ok: true,
+        final: final.map((r) => ({ ...r, value: JSON.parse(r.value) })),
+      });
     }
   }
   throw fail(404, "未找到");

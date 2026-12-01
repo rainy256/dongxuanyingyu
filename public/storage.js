@@ -80,11 +80,12 @@ export class Records {
         rows.push(r);
         bytes += size;
       }
-      await api("/api/learning", { userId: this.user.id, rows });
+      const ack = await api("/api/learning", { userId: this.user.id, rows });
+      const final = new Map((ack.final || []).map((r) => [r.key, r]));
       for (const r of rows)
         if (this.rows.get(r.key) === r) {
           this.pending.delete(r.key);
-          this.persist({ ...r, dirty: false });
+          this.persist({ ...(final.get(r.key) || r), dirty: false });
         }
     }
     if (!pull) return;

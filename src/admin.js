@@ -9,23 +9,69 @@ let banks = [],
   pending,
   edit,
   importVersion = 0,
-  busy = false;
+  busy = false,
+  loading = true,
+  generation = 0;
+function invalidate() {
+  importVersion++;
+  pending = null;
+  edit = null;
+  $("confirmImport").disabled = true;
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+}
+function identity() {
+  return { id: bank?.id, rev: bank?.rev, generation };
+}
+function matches(ctx) {
+  return (
+    !loading &&
+    ctx.generation === generation &&
+    ctx.id === bank?.id &&
+    ctx.rev === bank?.rev
+  );
+}
 const admin = (path, data) => api("/api/admin/" + path, data),
   ch = () => bank?.chapters.find((c) => c.id === chapterId);
 const button = (cmd, label) => `<button data-cmd="${cmd}">${label}</button>`;
 async function refresh(id) {
-  banks = await admin("banks");
-  bank = banks.length
-    ? await admin(
-        "banks/" + (banks.find((b) => b.id === id)?.id || banks[0].id),
-      )
-    : null;
-  chapterId =
-    bank?.chapters.find((c) => c.id === chapterId)?.id || bank?.chapters[0]?.id;
-  render();
+  const seq = ++generation;
+  loading = true;
+  invalidate();
+  bank = null;
+  const oldSelector = $("banks");
+  $("content").replaceChildren();
+  if (oldSelector) $("content").append(oldSelector);
+  const msg = document.createElement("p");
+  msg.setAttribute("role", "status");
+  msg.textContent = "正在读取题库…";
+  $("content").append(msg);
+  try {
+    const list = await admin("banks");
+    if (seq !== generation) return;
+    const chosen = list.find((b) => b.id === id) || list[0];
+    const next = chosen ? await admin("banks/" + chosen.id) : null;
+    if (seq !== generation) return;
+    banks = list;
+    bank = next;
+    chapterId =
+      bank?.chapters.find((c) => c.id === chapterId)?.id ||
+      bank?.chapters[0]?.id;
+    loading = false;
+    render();
+  } catch (e) {
+    if (seq !== generation) return;
+    msg.textContent = "读取失败。";
+    const retry = document.createElement("button");
+    retry.textContent = "重新载入";
+    retry.onclick = () => refresh(id).catch((e) => notify(e.message));
+    msg.append(retry);
+    throw e;
+  }
 }
 async function save(draft, id = bank?.id, rev = bank?.rev) {
+  const seq = generation;
   const r = await admin("save", { id, rev, bank: draft });
+  if (generation !== seq) return;
   await refresh(r.id);
   notify("草稿已保存");
 }
@@ -66,7 +112,11 @@ function input(key, label, value = "", area = false) {
   return `<label>${label}${area ? `<textarea name="${key}" rows="3">${esc(value)}</textarea>` : `<input name="${key}" value="${esc(value)}">`}</label>`;
 }
 function form(title, fields, fn) {
-  edit = fn;
+  const ctx = identity();
+  edit = (v) => {
+    if (!matches(ctx)) throw Error("题库已切换，请重新打开编辑框");
+    return fn(v);
+  };
   $("fields").innerHTML = fields;
   $("formTitle").textContent = title;
   $("formError").textContent = "";
@@ -102,7 +152,10 @@ function editQuestion(id) {
   );
 }
 async function preview() {
-  const seq = ++importVersion;
+  const seq = ++importVersion,
+    ctx = identity(),
+    target = $("target").value;
+  const sourceBank = bank;
   pending = null;
   $("confirmImport").disabled = true;
   $("preview").textContent = "";
@@ -116,10 +169,10 @@ async function preview() {
       ext === "xlsx" ? await readXlsx(f) : await f.text(),
     );
     if (data.name === "导入题库") data.name = f.name.replace(/\.[^.]+$/, "");
-    const append = $("target").value === "append";
+    const append = target === "append";
     if (append) {
-      if (!bank) throw Error("请先选择题库");
-      const copy = structuredClone(bank);
+      if (!sourceBank) throw Error("请先选择题库");
+      const copy = structuredClone(sourceBank);
       for (const c of data.chapters) {
         const existing = copy.chapters.find((x) => x.name === c.name);
         const qs = c.questions.map((q) => ({ ...q, id: crypto.randomUUID() }));
@@ -132,7 +185,7 @@ async function preview() {
       data = copy;
     }
     const { count } = await admin("preview", { bank: data });
-    if (seq !== importVersion) return;
+    if (seq !== importVersion || !matches(ctx)) return;
     $("preview").innerHTML =
       `<h3>${esc(data.name)}</h3><p>保存后共 ${data.chapters.length} 章、${count} 题</p>` +
       data.chapters
@@ -144,7 +197,7 @@ async function preview() {
               .join("")}</details>`,
         )
         .join("");
-    pending = { data, append };
+    pending = { data, append, ctx, target };
     $("confirmImport").disabled = false;
   } catch (e) {
     if (seq === importVersion)
@@ -175,7 +228,10 @@ async function command(cmd) {
     return;
   }
   if (cmd === "confirmImport" && pending) {
-    if (pending.append) await save(pending.data);
+    if (!matches(pending.ctx) || pending.target !== $("target").value)
+      throw Error("请重新预览");
+    if (pending.append)
+      await save(pending.data, pending.ctx.id, pending.ctx.rev);
     else await save(pending.data, null, 0);
     $("importer").close();
     return;
@@ -192,8 +248,9 @@ async function command(cmd) {
       )
     )
       return;
-    await admin(cmd, { id: bank.id, rev: bank.rev });
-    await refresh(bank.id);
+    const ctx = identity();
+    await admin(cmd, { id: ctx.id, rev: ctx.rev });
+    if (matches(ctx)) await refresh(ctx.id);
     notify("操作已完成");
     return;
   }
@@ -268,7 +325,7 @@ async function command(cmd) {
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button");
-  if (!b || busy) return;
+  if (!b || busy || loading) return;
   try {
     busy = true;
     if (b.dataset.cmd) await command(b.dataset.cmd);
@@ -281,7 +338,7 @@ document.addEventListener("click", async (e) => {
 });
 $("editForm").onsubmit = async (e) => {
   e.preventDefault();
-  if (busy) return;
+  if (busy || loading || !edit) return;
   try {
     busy = true;
     await edit(Object.fromEntries(new FormData(e.target)));
