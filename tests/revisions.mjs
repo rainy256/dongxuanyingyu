@@ -4,19 +4,22 @@ import assert from "node:assert/strict";
 export async function frozenPaper(browser, base, book) {
   const ctx = await browser.newContext({ baseURL: base });
   const page = await ctx.newPage();
-  let revised = false;
+  let revised = false,
+    archived = false;
   const c = structuredClone(book.chapters[0]);
   c.questions = c.questions.slice(0, 2);
   await page.route("**/api/banks", (route) =>
     route.fulfill({
-      json: [
-        {
-          id: book.id,
-          name: book.name,
-          rev: revised ? 2 : 1,
-          count: revised ? 3 : 2,
-        },
-      ],
+      json: archived
+        ? []
+        : [
+            {
+              id: book.id,
+              name: book.name,
+              rev: revised ? 2 : 1,
+              count: revised ? 3 : 2,
+            },
+          ],
     }),
   );
   await page.route("**/api/banks/" + book.id, (route) => {
@@ -59,6 +62,18 @@ export async function frozenPaper(browser, base, book) {
     await page.locator(".feedback").innerText(),
     new RegExp(q.translation.slice(0, 5)),
   );
+  archived = true;
+  await page.reload();
+  await page.getByText("暂无已发布题库。").waitFor();
+  await page.locator("#history").click();
+  await page
+    .locator("#historyList")
+    .getByRole("button", { name: /模拟测试/ })
+    .click();
+  assert.match(await page.locator("#historyList").innerText(), /得分 50/);
+  assert(
+    (await page.locator("#historyList").innerText()).includes(q.translation),
+  );
   await ctx.close();
 }
 export async function switchGuard(page, target) {
@@ -85,15 +100,13 @@ export async function switchGuard(page, target) {
   const original = await page.locator("#banks").inputValue();
   await page.locator("[data-cmd=import]").click();
   await page.locator("#target").selectOption("append");
-  await page
-    .locator("#file")
-    .setInputFiles({
-      name: "extra.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(
-        'chapter,number,sentence,answer,options\nExtra,1,Test ___.,yes,"[""yes"",""no""]"',
-      ),
-    });
+  await page.locator("#file").setInputFiles({
+    name: "extra.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      'chapter,number,sentence,answer,options\nExtra,1,Test ___.,yes,"[""yes"",""no""]"',
+    ),
+  });
   await page.locator("#confirmImport:enabled").waitFor();
   await page.route("**/api/admin/**", intercept);
   await page.locator("#banks").evaluate((el, value) => {

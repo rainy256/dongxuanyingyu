@@ -312,6 +312,7 @@ function visit(view) {
   saveNav();
   initRound(view !== "practice" && prev !== view);
   render();
+  document.querySelector(".question")?.focus({ preventScroll: true });
 }
 function act(name) {
   const id = round.order[round.pos];
@@ -388,6 +389,7 @@ document.addEventListener("change", (e) => {
     saveNav();
     initRound();
     render();
+    document.querySelector(".question")?.focus({ preventScroll: true });
   }
   if (e.target.id === "bankSelect")
     loadBank(e.target.value).catch((e) => notify(e.message));
@@ -509,10 +511,83 @@ function remoteProgress() {
   }
 }
 $("resumeRemote").onclick = () => location.reload();
+function readArchivedExam(score) {
+  const snapshot = openPaper(records, score.paper);
+  const list = $("historyList");
+  const byId = new Map(snapshot?.questions.map((q) => [q.id, q]) || []);
+  function show(pos) {
+    const q = byId.get(score.order[pos]);
+    list.replaceChildren();
+    const summary = document.createElement("p");
+    summary.textContent =
+      "得分 " +
+      score.score +
+      " · 答对 " +
+      score.correct +
+      " / " +
+      score.total +
+      " · 未答 " +
+      score.unanswered +
+      " · " +
+      new Date(score.submittedAt).toLocaleString();
+    list.append(summary);
+    if (!q) return;
+    const selected = snapshot.options[score.choices[pos]];
+    const details = [
+      pos + 1 + " / " + score.total + " · " + q.section + " " + q.number,
+      q.sentence,
+      "当时选择：" + (selected ?? "未作答"),
+      "正确答案：" + q.answer,
+      q.translation,
+      q.explanation,
+    ];
+    for (const value of details.filter(Boolean)) {
+      const p = document.createElement("p");
+      p.textContent = value;
+      list.append(p);
+    }
+    for (const [label, index] of [
+      ["上一题", pos - 1],
+      ["下一题", pos + 1],
+    ]) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.disabled = index < 0 || index >= score.total;
+      button.onclick = () => show(index);
+      list.append(button);
+    }
+  }
+  show(0);
+}
 $("history").onclick = () => {
-  const entries = [...records.rows.values()]
-    .filter((r) => r.key.startsWith("history:"))
-    .sort((a, b) => b.stamp.localeCompare(a.stamp));
+  const rounds = new Map();
+  for (const row of records.rows.values()) {
+    if (row.key.startsWith("history:")) rounds.set(row.value.round.id, row);
+  }
+  for (const row of records.rows.values()) {
+    if (row.key.startsWith("run:"))
+      rounds.set(row.value.id, {
+        stamp: row.stamp,
+        value: { scope: row.key, round: row.value },
+      });
+    if (
+      row.key.startsWith("result:") &&
+      !rounds.has(row.value.id) &&
+      typeof row.value.paper === "string"
+    ) {
+      const [, id, , chapter] = row.value.paper.split(":");
+      rounds.set(row.value.id, {
+        stamp: row.stamp,
+        value: {
+          scope: ["run", id, chapter, "exam"].join(":"),
+          round: { ...row.value, submitted: true, summary: true, pos: 0 },
+        },
+      });
+    }
+  }
+  const entries = [...rounds.values()].sort((a, b) =>
+    b.stamp.localeCompare(a.stamp),
+  );
   $("historyList").replaceChildren();
   for (const row of entries) {
     const { scope, round: entry } = row.value;
@@ -527,8 +602,9 @@ $("history").onclick = () => {
       new Date(Number(row.stamp.slice(0, 13))).toLocaleString(),
       score ? score.score + " 分" : entry.order.length + " 题",
     ].join(" · ");
-    btn.disabled = !b;
+    btn.disabled = !b && !score;
     btn.onclick = async () => {
+      if (!b && score) return readArchivedExam(score);
       const active = records.get(scope);
       if (active && active.id !== entry.id)
         records.set("history:" + active.id, { scope, round: active });
