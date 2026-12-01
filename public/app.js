@@ -655,6 +655,7 @@ async function init() {
       .sync()
       .then(remoteProgress)
       .catch(() => notify(records.status));
+  $("history").disabled = false;
   syncMessage();
   if (new URLSearchParams(location.search).has("login")) account();
 }
